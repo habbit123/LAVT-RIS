@@ -49,6 +49,19 @@ We recommend training this model on 8 GPUs
 The code has been verified to work with PyTorch v1.7.1 and Python 3.7.
 1. Clone this repository.
 2. Change directory to root of this repository.
+
+### Linux Quick Start
+For a Linux setup that stays aligned with the versions documented in this repository:
+```shell
+bash scripts/linux_setup.sh
+conda activate lavt
+bash scripts/prepare_assets.sh --build-refer
+bash scripts/validate_setup.sh
+```
+If you also want the documented Swin initialization weights fetched automatically, run:
+```shell
+bash scripts/prepare_assets.sh --download-swin --build-refer
+```
 ### Package Dependencies
 1. Create a new Conda environment with Python 3.7 then activate it:
 ```shell
@@ -65,6 +78,8 @@ conda install pytorch==1.7.1 torchvision==0.8.2 torchaudio==0.7.2 cudatoolkit=10
 ```shell
 pip install -r requirements.txt
 ```
+`requirements.txt` includes the Python packages imported by the training/testing path and the `refer` helper package, including `matplotlib` and `Cython`.
+
 
 ### Datasets
 1. Follow instructions in the `./refer` directory to set up subdirectories
@@ -75,6 +90,34 @@ from the [refer](https://github.com/lichengunc/refer) public API.
 2. Download images from [COCO](https://cocodataset.org/#download).
 Please use the first downloading link *2014 Train images [83K/13GB]*, and extract
 the downloaded `train_2014.zip` file to `./refer/data/images/mscoco/images`.
+After the dataset files are in place, build the `refer` mask extension:
+```shell
+bash scripts/prepare_assets.sh --build-refer
+```
+
+### Using A Custom Sibling Dataset
+If your dataset lives next to this repository as `../dataset`, and each split is defined by a top-level JSON file such as `train.json` and `test.json`, you can bypass `refer` entirely.
+The custom RIS loader expects this layout:
+```text
+../dataset/
+  train.json
+  test.json
+  train/img/
+  train/lbl/
+  test/img/
+  test/lbl/
+```
+Each JSON sample should contain `image`, `mask`, and `caption` fields. `caption` should be a list of referring expressions, and `mask` should point to a binary mask image.
+For this custom format, training reads `train.json` only. Testing reads `test.json` separately via `test.py`. No in-training validation split is used.
+Example training command:
+```shell
+CUDA_VISIBLE_DEVICES=0,1,2,3 python -m torch.distributed.launch --nproc_per_node 4 --master_port 12345 train.py --dataset custom_ris --custom_data_root ../dataset --custom_train_split train --model lavt --model_id custom_ris --batch-size 8 --lr 0.00005 --wd 1e-2 --swin_type base --pretrained_swin_weights ./pretrained_weights/swin_base_patch4_window12_384_22k.pth --epochs 40 --img_size 480
+```
+Example evaluation command:
+```shell
+python test.py --dataset custom_ris --custom_data_root ../dataset --custom_test_split test --model lavt --swin_type base --split test --resume ./checkpoints/model_last_custom_ris.pth --workers 4 --ddp_trained_weights --window12 --img_size 480
+```
+When using this custom format, `bash scripts/prepare_assets.sh --build-refer` is not required.
 
 ### The Initialization Weights for Training
 1. Create the `./pretrained_weights` directory where we will be storing the weights.
@@ -85,6 +128,10 @@ mkdir ./pretrained_weights
 the Swin Transformer](https://github.com/SwinTransformer/storage/releases/download/v1.0.0/swin_base_patch4_window12_384_22k.pth),
 and put the `pth` file in `./pretrained_weights`.
 These weights are needed for training to initialize the model.
+On Linux, the same file can be downloaded into the documented location via:
+```shell
+bash scripts/prepare_assets.sh --download-swin
+```
 
 ### Trained Weights of LAVT for Testing
 1. Create the `./checkpoints` directory where we will be storing the weights.
@@ -145,6 +192,10 @@ This is because we use `tee` to redirect `stdout` and `stderr` to `./models/[arg
 This is a nuisance and should be resolved in the future, *i.e.*, using a proper logger or a bash script for initiating training.
 
 ## Testing
+Before running evaluation, a lightweight environment/import smoke check is available:
+```shell
+bash scripts/validate_setup.sh
+```
 For RefCOCO/RefCOCO+, run one of
 ```shell
 python test.py --model lavt --swin_type base --dataset refcoco --split val --resume ./checkpoints/refcoco.pth --workers 4 --ddp_trained_weights --window12 --img_size 480
@@ -235,3 +286,5 @@ We'd like to thank the authors/organizations of these repositories for open sour
 
 ## License
 GNU GPLv3
+
+

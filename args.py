@@ -8,7 +8,7 @@ def get_parser():
     parser.add_argument('-b', '--batch-size', default=8, type=int)
     parser.add_argument('--bert_tokenizer', default='bert-base-uncased', help='BERT tokenizer')
     parser.add_argument('--ck_bert', default='bert-base-uncased', help='pre-trained BERT weights')
-    parser.add_argument('--dataset', default='refcoco', help='refcoco, refcoco+, or refcocog')
+    parser.add_argument('--dataset', default='refcoco', help='refcoco, refcoco+, refcocog, or custom_ris')
     parser.add_argument('--ddp_trained_weights', action='store_true',
                         help='Only needs specified when testing,'
                              'whether the weights to be loaded are from a DDP-trained model')
@@ -30,6 +30,10 @@ def get_parser():
                         help='path to pre-trained Swin backbone weights')
     parser.add_argument('--print-freq', default=10, type=int, help='print frequency')
     parser.add_argument('--refer_data_root', default='./refer/data/', help='REFER dataset root directory')
+    parser.add_argument('--custom_data_root', default='../dataset', help='custom RIS dataset root directory')
+    parser.add_argument('--custom_train_split', default='train', help='annotation stem used for custom RIS training split')
+
+    parser.add_argument('--custom_test_split', default='test', help='annotation stem used for custom RIS testing split')
     parser.add_argument('--resume', default='', help='resume from checkpoint')
     parser.add_argument('--split', default='test', help='only used when testing')
     parser.add_argument('--splitBy', default='unc', help='change to umd or google when the dataset is G-Ref (RefCOCOg)')
@@ -49,3 +53,5 @@ def get_parser():
 if __name__ == "__main__":
     parser = get_parser()
     args_dict = parser.parse_args()
+
+
