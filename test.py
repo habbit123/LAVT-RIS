@@ -19,16 +19,24 @@ import torch.nn.functional as F
 
 
 def get_dataset(image_set, transform, args):
-    from data.dataset_refer_bert import ReferDataset
-    ds = ReferDataset(args,
-                      split=image_set,
-                      image_transforms=transform,
-                      target_transforms=None,
-                      eval_mode=True
-                      )
+    if args.dataset == 'custom_ris':
+        from data.dataset_custom_ris import CustomRISDataset
+        ds = CustomRISDataset(args,
+                              split=image_set,
+                              image_transforms=transform,
+                              target_transforms=None,
+                              eval_mode=True
+                              )
+    else:
+        from data.dataset_refer_bert import ReferDataset
+        ds = ReferDataset(args,
+                          split=image_set,
+                          image_transforms=transform,
+                          target_transforms=None,
+                          eval_mode=True
+                          )
     num_classes = 2
     return ds, num_classes
-
 
 def evaluate(model, data_loader, bert_model, device):
     model.eval()
@@ -137,3 +145,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     print('Image size: {}'.format(str(args.img_size)))
     main(args)
+
+

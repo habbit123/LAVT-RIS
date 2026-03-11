@@ -24,16 +24,23 @@ from collections import OrderedDict
 
 
 def get_dataset(image_set, transform, args):
-    from data.dataset_refer_bert import ReferDataset
-    ds = ReferDataset(args,
-                      split=image_set,
-                      image_transforms=transform,
-                      target_transforms=None
-                      )
+    if args.dataset == 'custom_ris':
+        from data.dataset_custom_ris import CustomRISDataset
+        ds = CustomRISDataset(args,
+                              split=image_set,
+                              image_transforms=transform,
+                              target_transforms=None
+                              )
+    else:
+        from data.dataset_refer_bert import ReferDataset
+        ds = ReferDataset(args,
+                          split=image_set,
+                          image_transforms=transform,
+                          target_transforms=None
+                          )
     num_classes = 2
 
     return ds, num_classes
-
 
 # IoU calculation for validation
 def IoU(pred, gt):
@@ -171,13 +178,25 @@ def train_one_epoch(model, criterion, optimizer, data_loader, lr_scheduler, epoc
         torch.cuda.synchronize()
 
 
+def _build_checkpoint(single_model, single_bert_model, optimizer, epoch, args, lr_scheduler):
+    if single_bert_model is not None:
+        return {'model': single_model.state_dict(), 'bert_model': single_bert_model.state_dict(),
+                'optimizer': optimizer.state_dict(), 'epoch': epoch, 'args': args,
+                'lr_scheduler': lr_scheduler.state_dict()}
+    return {'model': single_model.state_dict(),
+            'optimizer': optimizer.state_dict(), 'epoch': epoch, 'args': args,
+            'lr_scheduler': lr_scheduler.state_dict()}
+
+
 def main(args):
     dataset, num_classes = get_dataset("train",
                                        get_transform(args=args),
                                        args=args)
-    dataset_test, _ = get_dataset("val",
-                                  get_transform(args=args),
-                                  args=args)
+    dataset_test = None
+    if args.dataset != 'custom_ris':
+        dataset_test, _ = get_dataset("val",
+                                      get_transform(args=args),
+                                      args=args)
 
     # batch sampler
     print(f"local rank {args.local_rank} / global rank {utils.get_rank()} successfully built train dataset.")
@@ -185,15 +204,19 @@ def main(args):
     global_rank = utils.get_rank()
     train_sampler = torch.utils.data.distributed.DistributedSampler(dataset, num_replicas=num_tasks, rank=global_rank,
                                                                     shuffle=True)
-    test_sampler = torch.utils.data.SequentialSampler(dataset_test)
+    test_sampler = None
+    if dataset_test is not None:
+        test_sampler = torch.utils.data.SequentialSampler(dataset_test)
 
     # data loader
     data_loader = torch.utils.data.DataLoader(
         dataset, batch_size=args.batch_size,
         sampler=train_sampler, num_workers=args.workers, pin_memory=args.pin_mem, drop_last=True)
 
-    data_loader_test = torch.utils.data.DataLoader(
-        dataset_test, batch_size=1, sampler=test_sampler, num_workers=args.workers)
+    data_loader_test = None
+    if dataset_test is not None:
+        data_loader_test = torch.utils.data.DataLoader(
+            dataset_test, batch_size=1, sampler=test_sampler, num_workers=args.workers)
 
     # model initialization
     print(args.model)
@@ -268,6 +291,7 @@ def main(args):
     start_time = time.time()
     iterations = 0
     best_oIoU = -0.1
+    skipped_validation_logged = False
 
     # resume training (optimizer, lr scheduler, and the epoch)
     if args.resume:
@@ -282,25 +306,27 @@ def main(args):
         data_loader.sampler.set_epoch(epoch)
         train_one_epoch(model, criterion, optimizer, data_loader, lr_scheduler, epoch, args.print_freq,
                         iterations, bert_model)
-        iou, overallIoU = evaluate(model, data_loader_test, bert_model)
 
-        print('Average object IoU {}'.format(iou))
-        print('Overall IoU {}'.format(overallIoU))
-        save_checkpoint = (best_oIoU < overallIoU)
-        if save_checkpoint:
-            print('Better epoch: {}\n'.format(epoch))
-            if single_bert_model is not None:
-                dict_to_save = {'model': single_model.state_dict(), 'bert_model': single_bert_model.state_dict(),
-                                'optimizer': optimizer.state_dict(), 'epoch': epoch, 'args': args,
-                                'lr_scheduler': lr_scheduler.state_dict()}
-            else:
-                dict_to_save = {'model': single_model.state_dict(),
-                                'optimizer': optimizer.state_dict(), 'epoch': epoch, 'args': args,
-                                'lr_scheduler': lr_scheduler.state_dict()}
+        if data_loader_test is not None:
+            iou, overallIoU = evaluate(model, data_loader_test, bert_model)
 
+            print('Average object IoU {}'.format(iou))
+            print('Overall IoU {}'.format(overallIoU))
+            save_checkpoint = (best_oIoU < overallIoU)
+            if save_checkpoint:
+                print('Better epoch: {}\n'.format(epoch))
+                dict_to_save = _build_checkpoint(single_model, single_bert_model, optimizer, epoch, args,
+                                                 lr_scheduler)
+                utils.save_on_master(dict_to_save, os.path.join(args.output_dir,
+                                                                'model_best_{}.pth'.format(args.model_id)))
+                best_oIoU = overallIoU
+        else:
+            if not skipped_validation_logged:
+                print('Skipping in-training validation for custom_ris; saving the latest checkpoint each epoch.')
+                skipped_validation_logged = True
+            dict_to_save = _build_checkpoint(single_model, single_bert_model, optimizer, epoch, args, lr_scheduler)
             utils.save_on_master(dict_to_save, os.path.join(args.output_dir,
-                                                            'model_best_{}.pth'.format(args.model_id)))
-            best_oIoU = overallIoU
+                                                            'model_last_{}.pth'.format(args.model_id)))
 
     # summarize
     total_time = time.time() - start_time
@@ -316,3 +342,6 @@ if __name__ == "__main__":
     utils.init_distributed_mode(args)
     print('Image size: {}'.format(str(args.img_size)))
     main(args)
+
+
+
